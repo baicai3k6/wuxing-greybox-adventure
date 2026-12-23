@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>五行×风雷 3D 玩法灰盒原型 · Wu Xing Greybox</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231c1f24'/%3E%3Cpolygon points='32,10 54,32 32,54 10,32' fill='%23e2a846'/%3E%3C/svg%3E"
+    />
+    <meta
+      name="description"
+      content="3D Greybox prototype for a real-time Wu Xing (Wood/Fire/Water/Earth/Metal) + Wind & Lightning elemental survival adventure with recruitable NPC squad companions."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <main id="game-root" aria-label="Wu Xing 3D Greybox Viewport">
+      <canvas id="game-canvas"></canvas>
+
+      <!-- Tactical Bullet-Time Vignette -->
+      <div id="bullet-time-vignette" aria-hidden="true"></div>
+
+      <!-- Projected World-Space Floating Overlay (Labels, HP Bars, Reaction Callouts, NPC Barks) -->
+      <div id="world-overlay" aria-hidden="true"></div>
+
+      <!-- In-Game HUD -->
+      <section id="hud" class="hidden" aria-label="Greybox HUD">
+        <!-- Top-Left: Zone, Survival Vitals & Squad Roster -->
+        <header class="hud-top-left">
+          <div class="zone-banner">
+            <div class="zone-meta-row">
+              <span class="zone-eyebrow" id="zone-subtitle">GREYBOX ZONE I</span>
+              <span class="clock-chip" id="clock-display">15:30 · 22°C</span>
+            </div>
+            <h2 class="zone-title" id="zone-name">营地求生区 · Survival Camp</h2>
+          </div>
+
+          <div class="vitals-panel">
+            <div class="vital-row">
+              <span class="vital-label">生命 HP</span>
+              <div class="bar-track"><div class="bar-fill hp-fill" id="hp-bar"></div></div>
+              <span class="vital-value" id="hp-text">120 / 120</span>
+            </div>
+            <div class="vital-row">
+              <span class="vital-label">时隙 FOCUS</span>
+              <div class="bar-track"><div class="bar-fill focus-fill" id="focus-bar"></div></div>
+              <span class="vital-value" id="focus-text">100%</span>
+            </div>
+            <div class="vital-row">
+              <span class="vital-label">饱腹 HUNGER</span>
+              <div class="bar-track"><div class="bar-fill hunger-fill" id="hunger-bar"></div></div>
+              <span class="vital-value" id="hunger-text">88%</span>
+            </div>
+            <div class="survival-strip">
+              <span class="temp-badge" id="temp-badge">体温 36.8°C · 舒适</span>
+              <button id="btn-eat-fruit" class="mini-action-btn" title="食用灵果 (R)">
+                🍎 生<span id="raw-fruit-count">1</span> / 烤<span id="roasted-fruit-count">0</span> [R]
+              </button>
+            </div>
+            <div class="status-chips" id="player-statuses"></div>
+          </div>
+
+          <div class="squad-panel">
+            <div class="panel-header-row">
+              <span class="panel-heading">队友小队 (<span id="squad-count">0</span>/3)</span>
+              <div class="cmd-group" role="group" aria-label="Squad Commands">
+                <button class="cmd-btn active" data-cmd="combo" title="协同触发元素连招 (Z)">Z协同</button>
+                <button class="cmd-btn" data-cmd="focus" title="集火光标目标 (X)">X集火</button>
+                <button class="cmd-btn" data-cmd="follow" title="贴身保护 (C)">C跟随</button>
+              </div>
+            </div>
+            <div id="squad-list" class="squad-list"></div>
+          </div>
+        </header>
+
+        <!-- Top-Center: Boss Bar & Tactical Bullet-Time Preview -->
+        <div class="hud-top-center">
+          <div id="boss-bar-container" class="boss-bar-container hidden">
+            <div class="boss-header">
+              <span class="boss-title" id="boss-name">五行熔炉原型机 · BOSS</span>
+              <span class="boss-phase" id="boss-phase">PHASE I</span>
+            </div>
+            <div class="boss-track"><div class="boss-fill" id="boss-hp-fill"></div></div>
+            <div class="boss-statuses" id="boss-statuses"></div>
+          </div>
+
+          <div id="tactical-banner" class="tactical-banner hidden">
+            <span class="tactical-tag">战术子弹时间 · 20% 流速</span>
+            <span class="tactical-preview" id="tactical-preview-text">瞄准地表以预览元素连锁范围</span>
+          </div>
+        </div>
+
+        <!-- Top-Right: Greybox Lab Controls, Minimap & Guided Objectives -->
+        <aside class="hud-top-right">
+          <div class="lab-toolbar">
+            <span class="lab-title">灰盒调试台</span>
+            <div class="lab-btns">
+              <button id="btn-lab-unlock" class="lab-btn">全开7相</button>
+              <button id="btn-lab-squad" class="lab-btn">招满队友</button>
+              <button id="btn-lab-time" class="lab-btn">切昼/夜</button>
+              <button id="btn-lab-heal" class="lab-btn">补满状态</button>
+              <button id="btn-codex" class="lab-btn">图鉴 Tab</button>
+              <button id="btn-audio" class="lab-btn">音效开</button>
+            </div>
+          </div>
+
+          <div class="minimap-frame">
+            <canvas id="minimap-canvas" width="168" height="168"></canvas>
+            <span class="minimap-compass">N</span>
+          </div>
+
+          <div class="objective-panel">
+            <div class="panel-heading">强引导测试流程</div>
+            <ul id="objective-list" class="objective-list"></ul>
+          </div>
+        </aside>
+
+        <!-- Left-Middle: Elemental Reaction & Teamwork Feed -->
+        <div class="reaction-feed" id="reaction-feed" aria-live="polite"></div>
+
+        <!-- Bottom-Center: Prompt + Wu Xing (1-5) + Wind/Lightning (Q/E) Hotbar -->
+        <footer class="hud-bottom">
+          <div class="interaction-prompt hidden" id="interaction-prompt"></div>
+
+          <div class="hotbar-wrapper">
+            <div class="hotbar-group">
+              <span class="hotbar-group-label">五质 · 左键施放 (1-5)</span>
+              <div class="spell-hotbar" id="material-hotbar" role="toolbar"></div>
+            </div>
+            <div class="hotbar-divider"></div>
+            <div class="hotbar-group">
+              <span class="hotbar-group-label">二势 · 一键瞬发 (Q / E)</span>
+              <div class="spell-hotbar" id="force-hotbar" role="toolbar"></div>
+            </div>
+          </div>
+
+          <div class="controls-strip">
+            <span><kbd>WASD</kbd> 移动</span>
+            <span><kbd>Shift</kbd> 翻滚</span>
+            <span><kbd>左键</kbd> 放当前五质</span>
+            <span><kbd>Q</kbd> 御风 / <kbd>E</kbd> 引雷</span>
+            <span><kbd>右键 / Space</kbd> 子弹时间</span>
+            <span><kbd>F</kbd> 招揽/觉醒/采摘</span>
+            <span><kbd>R</kbd> 吃果</span>
+          </div>
+        </footer>
+      </section>
+
+      <!-- Start / Greybox Mode Overlay -->
+      <section id="title-screen" class="overlay-screen">
+        <div class="title-card">
+          <p class="title-kicker">3D GREYBOX PLAYTEST PROTOTYPE</p>
+          <h1 class="game-title">五行 × 风雷 · 玩法灰盒验证场</h1>
+          <p class="title-desc">
+            纯灰盒玩法验证工程：测试「金木水火土五质 + 风雷二势」立体地形化学反应、真实体温/昼夜/烤果求生循环、
+            战术子弹时间连锁预览，以及可招揽的 3 位元素协同 NPC 队友小队作战。
+          </p>
+
+          <div class="reaction-showcase">
+            <div class="showcase-item"><strong>金+火→赤金 + 水</strong><span>💥 骤冷淬火爆破</span></div>
+            <div class="showcase-item"><strong>土+水→泥 + 火</strong><span>🧱 窑火烧结石化</span></div>
+            <div class="showcase-item"><strong>木 + 水 / 火 / 金</strong><span>🌿 藤桥 / 🔥燎原 / ⚔️斩木</span></div>
+            <div class="showcase-item"><strong>金+水+雾 + 雷/风</strong><span>⚡ 立体雷网 / 🌪️鼓风炉爆</span></div>
+          </div>
+
+          <div class="title-actions">
+            <button id="btn-start-guided" class="primary-btn">从零开始（循序渐进觉醒 + 求生）</button>
+            <button id="btn-start-sandbox" class="secondary-btn">沙盒速测（直接全开7相 + 3队友）</button>
+            <button id="btn-open-codex-title" class="ghost-btn">查看五行反应法则</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Reaction Codex Modal -->
+      <section id="codex-modal" class="overlay-screen hidden" role="dialog" aria-modal="true" aria-labelledby="codex-heading">
+        <div class="modal-card">
+          <div class="modal-header">
+            <div>
+              <p class="modal-kicker">THREE-LAYER ELEMENTAL SYSTEM</p>
+              <h2 id="codex-heading">五质 × 二势 × 野外求生法则</h2>
+            </div>
+            <button id="btn-close-codex" class="close-btn" aria-label="关闭">✕</button>
+          </div>
+
+          <div class="codex-grid">
+            <article class="codex-entry">
+              <h3>💥 骤冷淬火爆破（招牌连招）</h3>
+              <p>先用<strong>火</strong>把<strong>金桩</strong>烧成赤热态（或把<strong>土柱</strong>烤成熔岩），再泼<strong>水</strong>（或让青霖队友补水），引发超高伤爆破 + 高压蒸汽云！</p>
+            </article>
+            <article class="codex-entry">
+              <h3>🌿 水生木 · 搭藤桥与催熟</h3>
+              <p>在深水断河施放<strong>木+水</strong>可长出可通行藤桥并持续回血；对<strong>枯萎果树</strong>浇水结出灵果，在点燃的篝火旁自动烤熟回血加温！</p>
+            </article>
+            <article class="codex-entry">
+              <h3>🧱 泥沼窑烧 · 陶化石封</h3>
+              <p><strong>土 + 水</strong>化为强减速泥沼，再以<strong>火</strong>烘烤瞬间烧结成陶石，将踩在里面的敌人直接石化定身！</p>
+            </article>
+            <article class="codex-entry">
+              <h3>⚔️ 金克木 &amp; 🔥 木生火</h3>
+              <p><strong>木藤</strong>缠绕敌人后，用<strong>金</strong>（或铁铮队友）斩击触发断木飞刺暴击；或用<strong>火/雷</strong>引燃整片野火燎原。</p>
+            </article>
+            <article class="codex-entry">
+              <h3>⚡ 立体金水雷网 &amp; 🌪️ 鼓风势</h3>
+              <p><strong>雷(E)</strong>沿水洼、青铜金桩与蒸汽云瞬时传导并激活遗迹雷柱（土柱绝缘）；<strong>风(Q)</strong>吹飞敌人撞柱、吹散毒瘴、对火焰触发鼓风炉爆！</p>
+            </article>
+            <article class="codex-entry">
+              <h3>🤝 NPC 队友小队协同</h3>
+              <p>按 <strong>F</strong> 招揽 3 位队友：<strong>青霖(水/淬爆治疗)</strong>、<strong>铁铮(金/立桩抗线)</strong>、<strong>凌风(风雷/爆网散瘴)</strong>，用 <strong>Z/X/C</strong> 切换小队战术！</p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- Victory / Defeat End Overlay -->
+      <section id="end-screen" class="overlay-screen hidden" role="dialog" aria-modal="true">
+        <div class="end-card">
+          <p class="title-kicker" id="end-kicker">GREYBOX TEST COMPLETE</p>
+          <h2 class="end-title" id="end-title">五行熔炉原型机已击破</h2>
+          <p class="end-desc" id="end-desc"></p>
+          <div class="end-stats" id="end-stats"></div>
+          <div class="title-actions">
+            <button id="btn-end-primary" class="primary-btn">重新测试</button>
+            <button id="btn-end-secondary" class="secondary-btn">留在灰盒继续自由测试</button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
