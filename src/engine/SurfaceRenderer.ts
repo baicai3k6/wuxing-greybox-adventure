@@ -14,6 +14,7 @@ export class SurfaceRenderer {
   private steamClouds: THREE.InstancedMesh;
   private electricClouds: THREE.InstancedMesh;
   private miasmaClouds: THREE.InstancedMesh;
+  private heatwaveClouds: THREE.InstancedMesh;
   private previewMesh: THREE.InstancedMesh;
 
   private dummy = new THREE.Object3D();
@@ -24,8 +25,6 @@ export class SurfaceRenderer {
     const padGeo = new THREE.CylinderGeometry(0.56, 0.6, 0.08, 6);
     const bridgeGeo = new THREE.BoxGeometry(0.98, 0.24, 0.98);
     const vineGeo = new THREE.DodecahedronGeometry(0.45, 0);
-    const pillarGeo = new THREE.CylinderGeometry(0.42, 0.56, 1.35, 6);
-    const stakeGeo = new THREE.ConeGeometry(0.26, 1.75, 5);
     const flameGeo = new THREE.ConeGeometry(0.36, 0.92, 5);
     const sparkGeo = new THREE.OctahedronGeometry(0.18, 0);
     const cloudGeo = new THREE.DodecahedronGeometry(0.66, 0);
@@ -86,14 +85,6 @@ export class SurfaceRenderer {
           flatShading: true,
         })
       ),
-      earth_pillar: this.makeInstanced(
-        pillarGeo,
-        new THREE.MeshStandardMaterial({
-          color: 0xb08968,
-          roughness: 0.92,
-          flatShading: true,
-        })
-      ),
       mud: this.makeInstanced(
         padGeo,
         new THREE.MeshStandardMaterial({
@@ -120,26 +111,6 @@ export class SurfaceRenderer {
           emissive: 0xff4500,
           emissiveIntensity: 1.25,
           roughness: 0.35,
-          flatShading: true,
-        })
-      ),
-      metal_stake: this.makeInstanced(
-        stakeGeo,
-        new THREE.MeshStandardMaterial({
-          color: 0xd4af37,
-          roughness: 0.28,
-          metalness: 0.75,
-          flatShading: true,
-        })
-      ),
-      red_hot_metal: this.makeInstanced(
-        stakeGeo,
-        new THREE.MeshStandardMaterial({
-          color: 0xff5a1f,
-          emissive: 0xff3b00,
-          emissiveIntensity: 1.5,
-          roughness: 0.22,
-          metalness: 0.55,
           flatShading: true,
         })
       ),
@@ -198,6 +169,19 @@ export class SurfaceRenderer {
       })
     );
 
+    this.heatwaveClouds = this.makeInstanced(
+      cloudGeo,
+      new THREE.MeshStandardMaterial({
+        color: 0xfb923c,
+        emissive: 0xff5a1f,
+        emissiveIntensity: 0.9,
+        roughness: 0.5,
+        transparent: true,
+        opacity: 0.52,
+        flatShading: true,
+      })
+    );
+
     this.previewMesh = this.makeInstanced(
       previewGeo,
       new THREE.MeshBasicMaterial({
@@ -216,6 +200,7 @@ export class SurfaceRenderer {
       this.steamClouds,
       this.electricClouds,
       this.miasmaClouds,
+      this.heatwaveClouds,
       this.previewMesh
     );
   }
@@ -242,18 +227,16 @@ export class SurfaceRenderer {
       vines: 0,
       overgrown_wood: 0,
       fire: 0,
-      earth_pillar: 0,
       mud: 0,
       kiln_stone: 0,
       molten_lava: 0,
-      metal_stake: 0,
-      red_hot_metal: 0,
     };
     let flameCount = 0;
     let sparkCount = 0;
     let steamCount = 0;
     let elecCloudCount = 0;
     let miasmaCount = 0;
+    let heatwaveCount = 0;
 
     for (let i = 0; i < grid.cells.length; i++) {
       const c = grid.cells[i];
@@ -276,11 +259,6 @@ export class SurfaceRenderer {
               sxz = 1.15;
             } else if (c.surface === 'overgrown_wood' || c.surface === 'kiln_stone') {
               y = c.isDeepChasm ? 0.03 : 0.1;
-            } else if (c.surface === 'earth_pillar') {
-              y = 0.65;
-            } else if (c.surface === 'metal_stake' || c.surface === 'red_hot_metal') {
-              y = 0.82;
-              sxz = c.surface === 'red_hot_metal' ? 1.05 + Math.sin(this.elapsed * 10 + phase) * 0.06 : 1.0;
             } else if (c.surface === 'water' || c.surface === 'electrified_water') {
               sxz = 1 + Math.sin(this.elapsed * 3.5 + phase) * 0.04;
             }
@@ -303,16 +281,9 @@ export class SurfaceRenderer {
           this.fireFlames.setMatrixAt(flameCount++, this.dummy.matrix);
         }
 
-        if (
-          (c.surface === 'electrified_water' || c.surface === 'red_hot_metal') &&
-          sparkCount < MAX_INSTANCES
-        ) {
+        if (c.surface === 'electrified_water' && sparkCount < MAX_INSTANCES) {
           const hop = Math.abs(Math.sin(this.elapsed * 15 + phase * 4));
-          this.dummy.position.set(
-            x,
-            (c.surface === 'red_hot_metal' ? 1.45 : 0.25) + hop * 0.5,
-            z
-          );
+          this.dummy.position.set(x, 0.25 + hop * 0.5, z);
           this.dummy.rotation.set(this.elapsed * 6, phase, this.elapsed * 4);
           this.dummy.scale.setScalar(0.55 + hop * 0.6);
           this.dummy.updateMatrix();
@@ -323,7 +294,7 @@ export class SurfaceRenderer {
       if (c.cloud !== 'none') {
         const bob = Math.sin(this.elapsed * 2.1 + phase) * 0.18;
         const scale = 0.88 + Math.sin(this.elapsed * 1.6 + phase) * 0.14;
-        this.dummy.position.set(x, 1.35 + bob, z);
+        this.dummy.position.set(x, 1.38 + bob, z);
         this.dummy.rotation.set(phase * 0.3, this.elapsed * 0.45 + phase, 0);
         this.dummy.scale.set(scale * 1.18, scale * 0.82, scale * 1.18);
         this.dummy.updateMatrix();
@@ -334,6 +305,8 @@ export class SurfaceRenderer {
           this.electricClouds.setMatrixAt(elecCloudCount++, this.dummy.matrix);
         } else if (c.cloud === 'miasma' && miasmaCount < MAX_INSTANCES) {
           this.miasmaClouds.setMatrixAt(miasmaCount++, this.dummy.matrix);
+        } else if (c.cloud === 'heatwave' && heatwaveCount < MAX_INSTANCES) {
+          this.heatwaveClouds.setMatrixAt(heatwaveCount++, this.dummy.matrix);
         }
       }
     }
@@ -354,6 +327,8 @@ export class SurfaceRenderer {
     this.electricClouds.instanceMatrix.needsUpdate = true;
     this.miasmaClouds.count = miasmaCount;
     this.miasmaClouds.instanceMatrix.needsUpdate = true;
+    this.heatwaveClouds.count = heatwaveCount;
+    this.heatwaveClouds.instanceMatrix.needsUpdate = true;
 
     grid.dirty = false;
   }

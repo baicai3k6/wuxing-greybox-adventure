@@ -233,19 +233,19 @@ export function buildGreyboxWorld(grid: SurfaceGrid): GreyboxWorld {
   grid.paintSurfaceCircle(-8.5, 31.5, 2.8, 'water', 0);
   grid.paintSurfaceCircle(8.0, 27.5, 2.2, 'vines', 0);
 
-  // Zone 2: Practice metal stakes + mud patch on north bank so player & companions trigger Quench/Kiln combos!
-  grid.paintSurfaceCircle(-6.5, 3.0, 1.4, 'metal_stake', 0);
+  // Zone 2: Practice mud patch & water puddle on north bank
+  grid.paintSurfaceCircle(-6.5, 3.0, 2.2, 'water', 0);
   grid.paintSurfaceCircle(6.5, 3.0, 2.2, 'mud', 0);
 
-  // Zone 3: Permanent water pools under outer Conduits (leaves dry center gap for Metal Stake or Water relay!)
+  // Zone 3: Permanent water pools under outer Conduits (leaves dry center gap for Bronze Metal Stake relay!)
   grid.paintSurfaceCircle(-9.0, -15.0, 3.0, 'water', 0);
   grid.paintSurfaceCircle(9.0, -15.0, 3.0, 'water', 0);
 
-  // Zone 4: Boss Arena — 2 water troughs + 2 pre-planted metal clusters
+  // Zone 4: Boss Arena — 2 water troughs & 2 vine patches
   grid.paintSurfaceCircle(-8.5, -32.0, 2.8, 'water', 0);
   grid.paintSurfaceCircle(8.5, -32.0, 2.8, 'water', 0);
-  grid.paintSurfaceCircle(-8.0, -37.0, 1.4, 'metal_stake', 0);
-  grid.paintSurfaceCircle(8.0, -37.0, 1.4, 'metal_stake', 0);
+  grid.paintSurfaceCircle(-8.0, -37.0, 2.2, 'vines', 0);
+  grid.paintSurfaceCircle(8.0, -37.0, 2.2, 'vines', 0);
 
   // === SURVIVAL PROPS ===
   // 1. Campfire pits (Zone 1 unlit right in front of spawn to teach Fire + warming + fruit roasting; Zone 3 safe camp)

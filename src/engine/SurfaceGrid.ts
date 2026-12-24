@@ -13,7 +13,8 @@ interface PendingWaveCell {
   gx: number;
   gz: number;
   delay: number;
-  kind: 'wildfire' | 'quench_chain' | 'bellows_spread';
+  kind: 'wildfire' | 'quench_chain';
+  explosionId: number;
 }
 
 export interface PointTarget {
@@ -22,10 +23,21 @@ export interface PointTarget {
   radius?: number;
 }
 
+export interface ConstructSnapshot {
+  id: number;
+  type: 'metal_stake' | 'earth_pillar' | 'hearth_lantern' | 'spirit_spring';
+  x: number;
+  z: number;
+  redHot: boolean;
+  effectRadius: number;
+}
+
 export interface ApplyElementResult {
+  explosionId: number;
   events: ReactionEvent[];
   affectedCells: SurfaceCell[];
   electrifiedCells: SurfaceCell[];
+  electrifiedConstructIds: number[];
   quenchCells: SurfaceCell[];
   kilnCells: SurfaceCell[];
   woodGrownCells: SurfaceCell[];
@@ -59,6 +71,7 @@ export class SurfaceGrid {
   public dirty = true;
 
   private pendingWaves: PendingWaveCell[] = [];
+  private nextExplosionId = 1;
 
   constructor(width = 80, height = 96, cellSize = 1.0) {
     this.width = width;
@@ -82,6 +95,10 @@ export class SurfaceGrid {
         };
       }
     }
+  }
+
+  public allocExplosionId(): number {
+    return this.nextExplosionId++;
   }
 
   public inBounds(gx: number, gz: number): boolean {
@@ -196,9 +213,6 @@ export class SurfaceGrid {
     this.dirty = true;
   }
 
-  /**
-   * Deep chasm water blocks passage unless bridged by Water+Wood (overgrown_wood) or kiln_stone!
-   */
   public isWalkable(wx: number, wz: number, actorRadius = 0.35): boolean {
     const samples: ReadonlyArray<[number, number]> = [
       [wx, wz],
@@ -222,41 +236,90 @@ export class SurfaceGrid {
     return true;
   }
 
-  /**
-   * Checks whether a solid pillar/stake sits near a position (used for Wind wall-slam damage!).
-   */
-  public hasHardObstacleNear(wx: number, wz: number, radius = 1.2): boolean {
+  public hasHardObstacleNear(wx: number, wz: number, radius = 1.1): boolean {
     const center = this.worldToGrid(wx, wz);
     const r = Math.ceil(radius);
     for (let dz = -r; dz <= r; dz++) {
       for (let dx = -r; dx <= r; dx++) {
         const c = this.getCell(center.gx + dx, center.gz + dz);
-        if (!c) continue;
-        if (
-          c.isBlocked ||
-          c.surface === 'earth_pillar' ||
-          c.surface === 'metal_stake' ||
-          c.surface === 'red_hot_metal' ||
-          c.surface === 'kiln_stone'
-        ) {
-          return true;
-        }
+        if (c && (c.isBlocked || c.surface === 'kiln_stone')) return true;
       }
     }
     return false;
+  }
+
+  private isInsulatedByPillar(
+    wx: number,
+    wz: number,
+    constructs: ReadonlyArray<ConstructSnapshot>
+  ): boolean {
+    for (const c of constructs) {
+      if (c.type === 'earth_pillar' && Math.hypot(c.x - wx, c.z - wz) <= 1.5) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Vector wind cloud transport (GDD 7.4): pushes steam/miasma/heatwave clouds along (dirX, dirZ).
+   */
+  public pushCloudsAlongVector(
+    wx: number,
+    wz: number,
+    radius: number,
+    dirX: number,
+    dirZ: number,
+    shiftCells = 3
+  ): number {
+    const len = Math.max(0.01, Math.hypot(dirX, dirZ));
+    const sx = Math.round((dirX / len) * shiftCells);
+    const sz = Math.round((dirZ / len) * shiftCells);
+    if (sx === 0 && sz === 0) return 0;
+
+    const center = this.worldToGrid(wx, wz);
+    const rCells = Math.ceil(radius / this.cellSize);
+    const moving: Array<{ gx: number; gz: number; cloud: CloudType; timer: number }> = [];
+
+    for (let dz = -rCells; dz <= rCells; dz++) {
+      for (let dx = -rCells; dx <= rCells; dx++) {
+        const cell = this.getCell(center.gx + dx, center.gz + dz);
+        if (!cell || cell.cloud === 'none') continue;
+        const pos = this.gridToWorld(cell.gx, cell.gz);
+        if (Math.hypot(pos.x - wx, pos.z - wz) > radius) continue;
+        moving.push({ gx: cell.gx, gz: cell.gz, cloud: cell.cloud, timer: cell.cloudTimer });
+        cell.cloud = 'none';
+        cell.cloudTimer = 0;
+      }
+    }
+
+    for (const m of moving) {
+      const dest = this.getCell(m.gx + sx, m.gz + sz);
+      if (dest && !dest.isBlocked) {
+        dest.cloud = m.cloud;
+        dest.cloudTimer = Math.max(4, m.timer);
+      }
+    }
+
+    if (moving.length > 0) this.dirty = true;
+    return moving.length;
   }
 
   public applyElement(
     wx: number,
     wz: number,
     radius: number,
-    element: ElementType
+    element: ElementType,
+    constructs: ReadonlyArray<ConstructSnapshot> = [],
+    windDir?: { x: number; z: number }
   ): ApplyElementResult {
+    const explosionId = this.allocExplosionId();
     const center = this.worldToGrid(wx, wz);
     const rCells = Math.ceil(radius / this.cellSize);
 
     const affectedCells: SurfaceCell[] = [];
     const electrifiedCells: SurfaceCell[] = [];
+    const electrifiedConstructIds: number[] = [];
     const quenchCells: SurfaceCell[] = [];
     const kilnCells: SurfaceCell[] = [];
     const woodGrownCells: SurfaceCell[] = [];
@@ -271,6 +334,10 @@ export class SurfaceGrid {
     const quenchSeeds: SurfaceCell[] = [];
     const bellowsSeeds: SurfaceCell[] = [];
 
+    if (element === 'wind' && windDir) {
+      this.pushCloudsAlongVector(wx, wz, radius, windDir.x, windDir.z, 3);
+    }
+
     for (let dz = -rCells; dz <= rCells; dz++) {
       for (let dx = -rCells; dx <= rCells; dx++) {
         const gx = center.gx + dx;
@@ -280,6 +347,11 @@ export class SurfaceGrid {
 
         const pos = this.gridToWorld(gx, gz);
         if (Math.hypot(pos.x - wx, pos.z - wz) > radius) continue;
+
+        // Earth pillars insulate cells right at their base against lightning!
+        if (element === 'lightning' && this.isInsulatedByPillar(pos.x, pos.z, constructs)) {
+          continue;
+        }
 
         const outcome = resolveSurfaceInteraction(
           cell.surface,
@@ -296,9 +368,7 @@ export class SurfaceGrid {
 
         if (
           outcome.newSurface === 'electrified_water' ||
-          outcome.newCloud === 'electrified_steam' ||
-          (element === 'lightning' &&
-            (outcome.newSurface === 'metal_stake' || outcome.newSurface === 'red_hot_metal'))
+          outcome.newCloud === 'electrified_steam'
         ) {
           electrifiedCells.push(cell);
         }
@@ -319,23 +389,46 @@ export class SurfaceGrid {
       }
     }
 
-    // 1. Instant 3D Conductive Lightning Network (Water + Metal Stakes + Red-Hot Metal + Steam; Earth insulates!)
-    if (lightningSeeds.length > 0) {
-      const conducted = this.propagateLightning(lightningSeeds, 240);
-      for (const c of conducted) {
+    // Check if lightning directly hit a Bronze Metal Stake Construct to seed conduction!
+    const seedStakeIds = new Set<number>();
+    if (element === 'lightning') {
+      for (const c of constructs) {
+        if (c.type === 'metal_stake' && Math.hypot(c.x - wx, c.z - wz) <= radius + 0.9) {
+          seedStakeIds.add(c.id);
+          electrifiedConstructIds.push(c.id);
+          const stakeCell = this.getCellAtWorld(c.x, c.z);
+          if (stakeCell) lightningSeeds.push(stakeCell);
+        }
+      }
+    }
+
+    // 1. Instant 3D Conductive Lightning Network (Water + Steam + Bronze Metal Stakes; blocked by Earth Pillars!)
+    if (lightningSeeds.length > 0 || seedStakeIds.size > 0) {
+      const { conductedCells, reachedStakeIds } = this.propagateLightning3D(
+        lightningSeeds,
+        seedStakeIds,
+        constructs,
+        240
+      );
+      for (const c of conductedCells) {
         electrifiedCells.push(c);
         affectedCells.push(c);
       }
-      if (conducted.length > 0) {
+      for (const sid of reachedStakeIds) {
+        if (!electrifiedConstructIds.includes(sid)) electrifiedConstructIds.push(sid);
+      }
+      if (conductedCells.length > 0 || reachedStakeIds.length > 0) {
         reactionCounts.set(
           'electro_conduction',
-          (reactionCounts.get('electro_conduction') ?? 0) + conducted.length
+          (reactionCounts.get('electro_conduction') ?? 0) +
+            conductedCells.length +
+            reachedStakeIds.length * 4
         );
         bestBonusDamage = Math.max(bestBonusDamage, 36);
       }
     }
 
-    // 2. Water -> Wood Overgrowth bridge spread (grows lush walkable vine bridge across water!)
+    // 2. Water + Wood Overgrowth vine bridge spread
     if (overgrowthSeeds.length > 0) {
       const grown = this.propagateOvergrowth(overgrowthSeeds, 26);
       for (const c of grown) {
@@ -343,24 +436,21 @@ export class SurfaceGrid {
         affectedCells.push(c);
       }
       if (grown.length > 0) {
-        reactionCounts.set(
-          'overgrowth',
-          (reactionCounts.get('overgrowth') ?? 0) + grown.length
-        );
+        reactionCounts.set('overgrowth', (reactionCounts.get('overgrowth') ?? 0) + grown.length);
       }
     }
 
-    // 3. Staggered Wildfire cascade through connected vines / overgrown wood
+    // 3. Staggered Wildfire cascade (shares explosionId for anti-overlap dedup)
     if (wildfireSeeds.length > 0) {
-      const queued = this.scheduleWildfireWave(wildfireSeeds, 180);
+      const queued = this.scheduleWildfireWave(wildfireSeeds, explosionId, 180);
       if (queued > 0) {
         reactionCounts.set('wildfire', (reactionCounts.get('wildfire') ?? 0) + queued);
       }
     }
 
-    // 4. Staggered Quench Explosion cascade through adjacent red-hot metal / lava
+    // 4. Staggered Quench wave across lava
     if (quenchSeeds.length > 0) {
-      const queued = this.scheduleQuenchWave(quenchSeeds, 90);
+      const queued = this.scheduleQuenchWave(quenchSeeds, explosionId, 80);
       if (queued > 0) {
         reactionCounts.set(
           'quench_explosion',
@@ -369,9 +459,9 @@ export class SurfaceGrid {
       }
     }
 
-    // 5. Wind Bellows Flare: expands fire/lava ring outward!
+    // 5. Wind Bellows Flare: spreads fire downwind into Flame Heatwave Clouds!
     if (bellowsSeeds.length > 0) {
-      const expanded = this.expandBellowsFire(bellowsSeeds, 40);
+      const expanded = this.expandBellowsFire(bellowsSeeds, windDir, 44);
       for (const c of expanded) affectedCells.push(c);
       if (expanded.length > 0) {
         reactionCounts.set(
@@ -384,13 +474,15 @@ export class SurfaceGrid {
     for (const [type, count] of reactionCounts.entries()) {
       const meta = REACTION_META[type];
       events.push({
+        explosionId,
         type,
         gx: center.gx,
         gz: center.gz,
         worldX: wx,
         worldZ: wz,
-        damage: bestBonusDamage,
-        radius: Math.min(8.0, radius + Math.sqrt(count) * 0.5),
+        damage: Math.max(bestBonusDamage, type === 'quench_explosion' ? 58 : 30),
+        toughnessDamage: meta.toughnessDamage,
+        radius: Math.min(8.2, radius + Math.sqrt(count) * 0.5),
         chainCount: count,
         labelZh: meta.labelZh,
         color: meta.color,
@@ -399,72 +491,136 @@ export class SurfaceGrid {
 
     this.dirty = true;
     return {
+      explosionId,
       events,
       affectedCells,
       electrifiedCells,
+      electrifiedConstructIds,
       quenchCells,
       kilnCells,
       woodGrownCells,
     };
   }
 
-  private isConductor(cell: SurfaceCell): boolean {
-    if (cell.isBlocked) return false;
-    if (cell.surface === 'earth_pillar' || cell.surface === 'kiln_stone') return false;
+  private isCellConductor(
+    cell: SurfaceCell,
+    constructs: ReadonlyArray<ConstructSnapshot>
+  ): boolean {
+    if (cell.isBlocked || cell.surface === 'kiln_stone') return false;
+    const p = this.gridToWorld(cell.gx, cell.gz);
+    if (this.isInsulatedByPillar(p.x, p.z, constructs)) return false;
     return (
       cell.surface === 'water' ||
       cell.surface === 'electrified_water' ||
-      cell.surface === 'metal_stake' ||
-      cell.surface === 'red_hot_metal' ||
       cell.cloud === 'steam' ||
       cell.cloud === 'electrified_steam'
     );
   }
 
-  private propagateLightning(seeds: SurfaceCell[], maxCells: number): SurfaceCell[] {
-    const visited = new Set<number>();
-    const queue: SurfaceCell[] = [];
-    const newlyElectrified: SurfaceCell[] = [];
+  private propagateLightning3D(
+    seedCells: SurfaceCell[],
+    seedStakeIds: Set<number>,
+    constructs: ReadonlyArray<ConstructSnapshot>,
+    maxCells: number
+  ): { conductedCells: SurfaceCell[]; reachedStakeIds: number[] } {
+    const visitedCells = new Set<number>();
+    const visitedStakes = new Set<number>(seedStakeIds);
+    const cellQueue: SurfaceCell[] = [];
+    const stakeQueue: ConstructSnapshot[] = [];
+    const conductedCells: SurfaceCell[] = [];
 
-    for (const s of seeds) {
-      visited.add(s.gz * this.width + s.gx);
-      queue.push(s);
+    const stakes = constructs.filter((c) => c.type === 'metal_stake');
+    for (const s of seedCells) {
+      visitedCells.add(s.gz * this.width + s.gx);
+      cellQueue.push(s);
+    }
+    for (const st of stakes) {
+      if (seedStakeIds.has(st.id)) stakeQueue.push(st);
     }
 
-    let head = 0;
-    while (head < queue.length && newlyElectrified.length < maxCells) {
-      const curr = queue[head++];
-      // Metal stakes can arc slightly wider (radius 2) so metal pylons act as real lightning relays!
-      const isMetal = curr.surface === 'metal_stake' || curr.surface === 'red_hot_metal';
-      const reach = isMetal ? 2 : 1;
+    const enqueueConductorsNear = (wx: number, wz: number, reach: number) => {
+      const c = this.worldToGrid(wx, wz);
+      const r = Math.ceil(reach);
+      for (let dz = -r; dz <= r; dz++) {
+        for (let dx = -r; dx <= r; dx++) {
+          const next = this.getCell(c.gx + dx, c.gz + dz);
+          if (!next) continue;
+          const idx = next.gz * this.width + next.gx;
+          if (visitedCells.has(idx)) continue;
+          const p = this.gridToWorld(next.gx, next.gz);
+          if (Math.hypot(p.x - wx, p.z - wz) > reach) continue;
+          if (!this.isCellConductor(next, constructs)) continue;
+          visitedCells.add(idx);
+          if (next.surface === 'water' || next.surface === 'electrified_water') {
+            next.surface = 'electrified_water';
+            next.surfaceTimer = 4.5;
+          }
+          if (next.cloud === 'steam' || next.cloud === 'electrified_steam') {
+            next.cloud = 'electrified_steam';
+            next.cloudTimer = 4.5;
+          }
+          conductedCells.push(next);
+          cellQueue.push(next);
+        }
+      }
+      // Also chain to any Metal Stake within reach!
+      for (const other of stakes) {
+        if (visitedStakes.has(other.id)) continue;
+        if (Math.hypot(other.x - wx, other.z - wz) <= reach + 0.5) {
+          visitedStakes.add(other.id);
+          stakeQueue.push(other);
+        }
+      }
+    };
 
-      for (let dz = -reach; dz <= reach; dz++) {
-        for (let dx = -reach; dx <= reach; dx++) {
-          if (dx === 0 && dz === 0) continue;
+    let cHead = 0;
+    let sHead = 0;
+    while (
+      (cHead < cellQueue.length || sHead < stakeQueue.length) &&
+      conductedCells.length < maxCells
+    ) {
+      while (sHead < stakeQueue.length) {
+        const st = stakeQueue[sHead++];
+        enqueueConductorsNear(st.x, st.z, st.effectRadius);
+      }
+      if (cHead < cellQueue.length) {
+        const curr = cellQueue[cHead++];
+        const currWorld = this.gridToWorld(curr.gx, curr.gz);
+
+        // Bridge from wet/steam cell to nearby Bronze Metal Stakes!
+        for (const st of stakes) {
+          if (visitedStakes.has(st.id)) continue;
+          if (Math.hypot(st.x - currWorld.x, st.z - currWorld.z) <= st.effectRadius) {
+            visitedStakes.add(st.id);
+            stakeQueue.push(st);
+          }
+        }
+
+        for (const [dx, dz] of NEIGHBORS_8) {
           const nx = curr.gx + dx;
           const nz = curr.gz + dz;
           if (!this.inBounds(nx, nz)) continue;
           const nIdx = nz * this.width + nx;
-          if (visited.has(nIdx)) continue;
+          if (visitedCells.has(nIdx)) continue;
           const next = this.cells[nIdx];
-          if (!this.isConductor(next)) continue;
+          if (!this.isCellConductor(next, constructs)) continue;
 
-          visited.add(nIdx);
+          visitedCells.add(nIdx);
           if (next.surface === 'water' || next.surface === 'electrified_water') {
             next.surface = 'electrified_water';
-            next.surfaceTimer = 7.5;
+            next.surfaceTimer = 4.5;
           }
           if (next.cloud === 'steam' || next.cloud === 'electrified_steam') {
             next.cloud = 'electrified_steam';
-            next.cloudTimer = 8.5;
+            next.cloudTimer = 4.5;
           }
-          newlyElectrified.push(next);
-          queue.push(next);
+          conductedCells.push(next);
+          cellQueue.push(next);
         }
       }
     }
 
-    return newlyElectrified;
+    return { conductedCells, reachedStakeIds: Array.from(visitedStakes) };
   }
 
   private propagateOvergrowth(seeds: SurfaceCell[], maxCells: number): SurfaceCell[] {
@@ -498,7 +654,7 @@ export class SurfaceGrid {
         }
         visited.add(nIdx);
         next.surface = 'overgrown_wood';
-        next.surfaceTimer = next.isDeepChasm ? 40 : 28;
+        next.surfaceTimer = next.isDeepChasm ? 36 : 16;
         grown.push(next);
         queue.push({ cell: next, depth: depth + 1 });
       }
@@ -506,7 +662,11 @@ export class SurfaceGrid {
     return grown;
   }
 
-  private scheduleWildfireWave(seeds: SurfaceCell[], maxCells: number): number {
+  private scheduleWildfireWave(
+    seeds: SurfaceCell[],
+    explosionId: number,
+    maxCells: number
+  ): number {
     const visited = new Set<number>();
     const queue: Array<{ cell: SurfaceCell; dist: number }> = [];
     for (const s of seeds) {
@@ -531,8 +691,9 @@ export class SurfaceGrid {
         this.pendingWaves.push({
           gx: nx,
           gz: nz,
-          delay: (dist + 1) * 0.04,
+          delay: (dist + 1) * 0.06,
           kind: 'wildfire',
+          explosionId,
         });
         queue.push({ cell: next, dist: dist + 1 });
         count++;
@@ -541,7 +702,11 @@ export class SurfaceGrid {
     return count;
   }
 
-  private scheduleQuenchWave(seeds: SurfaceCell[], maxCells: number): number {
+  private scheduleQuenchWave(
+    seeds: SurfaceCell[],
+    explosionId: number,
+    maxCells: number
+  ): number {
     const visited = new Set<number>();
     const queue: Array<{ cell: SurfaceCell; dist: number }> = [];
     for (const s of seeds) {
@@ -559,15 +724,15 @@ export class SurfaceGrid {
         const nIdx = nz * this.width + nx;
         if (visited.has(nIdx)) continue;
         const next = this.cells[nIdx];
-        if (next.isBlocked) continue;
-        if (next.surface !== 'red_hot_metal' && next.surface !== 'molten_lava') continue;
+        if (next.isBlocked || next.surface !== 'molten_lava') continue;
 
         visited.add(nIdx);
         this.pendingWaves.push({
           gx: nx,
           gz: nz,
-          delay: (dist + 1) * 0.03,
+          delay: (dist + 1) * 0.04,
           kind: 'quench_chain',
+          explosionId,
         });
         queue.push({ cell: next, dist: dist + 1 });
         count++;
@@ -576,16 +741,32 @@ export class SurfaceGrid {
     return count;
   }
 
-  private expandBellowsFire(seeds: SurfaceCell[], maxCells: number): SurfaceCell[] {
+  private expandBellowsFire(
+    seeds: SurfaceCell[],
+    windDir: { x: number; z: number } | undefined,
+    maxCells: number
+  ): SurfaceCell[] {
     const added: SurfaceCell[] = [];
+    const wx = windDir ? Math.round(windDir.x / Math.max(0.1, Math.hypot(windDir.x, windDir.z))) : 0;
+    const wz = windDir ? Math.round(windDir.z / Math.max(0.1, Math.hypot(windDir.x, windDir.z))) : -1;
+
     for (const s of seeds) {
-      for (const [dx, dz] of NEIGHBORS_8) {
+      // Spread both around and extra step downwind as Flame Heatwave Cloud!
+      const offsets: Array<[number, number]> = [
+        ...NEIGHBORS_4,
+        [wx * 2, wz * 2],
+        [wx * 2 + wz, wz * 2 - wx],
+        [wx * 2 - wz, wz * 2 + wx],
+      ];
+      for (const [dx, dz] of offsets) {
         if (added.length >= maxCells) return added;
         const next = this.getCell(s.gx + dx, s.gz + dz);
         if (!next || next.isBlocked || next.isDeepChasm) continue;
         if (next.surface === 'none' || next.surface === 'vines' || next.surface === 'overgrown_wood') {
           next.surface = 'fire';
-          next.surfaceTimer = 9.5;
+          next.surfaceTimer = 8.0;
+          next.cloud = 'heatwave';
+          next.cloudTimer = 5.0;
           added.push(next);
         }
       }
@@ -602,6 +783,7 @@ export class SurfaceGrid {
       let wildfireCount = 0;
       let quenchCount = 0;
       let sampleCell: SurfaceCell | null = null;
+      let sharedExplosionId = 0;
 
       for (const w of this.pendingWaves) {
         w.delay -= dt;
@@ -610,21 +792,20 @@ export class SurfaceGrid {
           if (!cell || cell.isBlocked) continue;
           if (w.kind === 'wildfire' && (cell.surface === 'vines' || cell.surface === 'overgrown_wood')) {
             cell.surface = cell.isDeepChasm ? 'water' : 'fire';
-            cell.surfaceTimer = cell.isDeepChasm ? 0 : 10.0;
+            cell.surfaceTimer = cell.isDeepChasm ? 0 : 8.5;
             triggeredCells.push(cell);
             sampleCell = cell;
+            sharedExplosionId = w.explosionId;
             wildfireCount++;
             this.dirty = true;
-          } else if (
-            w.kind === 'quench_chain' &&
-            (cell.surface === 'red_hot_metal' || cell.surface === 'molten_lava')
-          ) {
-            cell.surface = cell.surface === 'red_hot_metal' ? 'metal_stake' : 'kiln_stone';
-            cell.surfaceTimer = 18;
+          } else if (w.kind === 'quench_chain' && cell.surface === 'molten_lava') {
+            cell.surface = 'kiln_stone';
+            cell.surfaceTimer = 16;
             cell.cloud = 'steam';
-            cell.cloudTimer = 10;
+            cell.cloudTimer = 8.5;
             triggeredCells.push(cell);
             sampleCell = cell;
+            sharedExplosionId = w.explosionId;
             quenchCount++;
             this.dirty = true;
           }
@@ -639,13 +820,15 @@ export class SurfaceGrid {
         const type: ReactionType = quenchCount > 0 ? 'quench_explosion' : 'wildfire';
         const meta = REACTION_META[type];
         waveEvents.push({
+          explosionId: sharedExplosionId || this.allocExplosionId(),
           type,
           gx: sampleCell.gx,
           gz: sampleCell.gz,
           worldX: pos.x,
           worldZ: pos.z,
-          damage: type === 'quench_explosion' ? 48 : 30,
-          radius: type === 'quench_explosion' ? 3.5 : 2.5,
+          damage: type === 'quench_explosion' ? 50 : 32,
+          toughnessDamage: meta.toughnessDamage,
+          radius: type === 'quench_explosion' ? 3.6 : 2.6,
           chainCount: wildfireCount + quenchCount,
           labelZh: meta.labelZh,
           color: meta.color,
@@ -661,15 +844,12 @@ export class SurfaceGrid {
           if (c.isDeepChasm) {
             c.surface = 'water';
             c.surfaceTimer = 0;
-          } else if (c.surface === 'red_hot_metal') {
-            c.surface = 'metal_stake';
-            c.surfaceTimer = 14;
           } else if (c.surface === 'molten_lava') {
             c.surface = 'kiln_stone';
-            c.surfaceTimer = 12;
+            c.surfaceTimer = 10;
           } else if (c.surface === 'electrified_water') {
             c.surface = 'water';
-            c.surfaceTimer = 12;
+            c.surfaceTimer = 8;
           } else {
             c.surface = 'none';
             c.surfaceTimer = 0;
@@ -704,16 +884,14 @@ export class SurfaceGrid {
     return { waveEvents, triggeredCells };
   }
 
-  /**
-   * Read-only simulation for Tactical Bullet-Time chain preview.
-   */
   public previewElement(
     wx: number,
     wz: number,
     radius: number,
     element: ElementType,
     targets: ReadonlyArray<PointTarget> = [],
-    conduits: ReadonlyArray<PointTarget> = []
+    conduits: ReadonlyArray<PointTarget> = [],
+    constructs: ReadonlyArray<ConstructSnapshot> = []
   ): ChainPreviewResult {
     const center = this.worldToGrid(wx, wz);
     const rCells = Math.ceil(radius / this.cellSize);
@@ -730,7 +908,24 @@ export class SurfaceGrid {
 
     const wildfireQueue: SurfaceCell[] = [];
     const lightningQueue: SurfaceCell[] = [];
-    const quenchQueue: SurfaceCell[] = [];
+
+    // Check Construct preview interactions (Red-Hot Metal Stake Quench or Metal Stake Superheat)
+    for (const c of constructs) {
+      if (c.type === 'metal_stake' && Math.hypot(c.x - wx, c.z - wz) <= radius + 1.0) {
+        if (element === 'water' && c.redHot) {
+          reactionsSet.add('quench_explosion');
+          const cg = this.worldToGrid(c.x, c.z);
+          previewMap.set(cg.gz * this.width + cg.gx, { gx: cg.gx, gz: cg.gz, kind: 'quench' });
+        } else if (element === 'fire') {
+          reactionsSet.add('superheat_metal');
+        } else if (element === 'lightning') {
+          reactionsSet.add('electro_conduction');
+          const cg = this.worldToGrid(c.x, c.z);
+          const sc = this.getCell(cg.gx, cg.gz);
+          if (sc) lightningQueue.push(sc);
+        }
+      }
+    }
 
     for (let dz = -rCells; dz <= rCells; dz++) {
       for (let dx = -rCells; dx <= rCells; dx++) {
@@ -761,11 +956,9 @@ export class SurfaceGrid {
 
         if (outcome.chainPropagate === 'wildfire') wildfireQueue.push(cell);
         else if (outcome.chainPropagate === 'conduct_lightning') lightningQueue.push(cell);
-        else if (outcome.chainPropagate === 'quench_chain') quenchQueue.push(cell);
       }
     }
 
-    // Simulate wildfire spread
     const visFire = new Set<number>(wildfireQueue.map((c) => c.gz * this.width + c.gx));
     let head = 0;
     while (head < wildfireQueue.length && visFire.size < 180) {
@@ -787,49 +980,22 @@ export class SurfaceGrid {
       }
     }
 
-    // Simulate lightning conduction across Water + Metal Stakes + Steam
     const visBolt = new Set<number>(lightningQueue.map((c) => c.gz * this.width + c.gx));
     head = 0;
     while (head < lightningQueue.length && visBolt.size < 220) {
       const curr = lightningQueue[head++];
-      const reach = curr.surface === 'metal_stake' || curr.surface === 'red_hot_metal' ? 2 : 1;
-      for (let dz = -reach; dz <= reach; dz++) {
-        for (let dx = -reach; dx <= reach; dx++) {
-          if (dx === 0 && dz === 0) continue;
-          const nx = curr.gx + dx;
-          const nz = curr.gz + dz;
-          if (!this.inBounds(nx, nz)) continue;
-          const nIdx = nz * this.width + nx;
-          if (visBolt.has(nIdx)) continue;
-          const next = this.cells[nIdx];
-          if (!this.isConductor(next)) continue;
-          visBolt.add(nIdx);
-          previewMap.set(nIdx, { gx: nx, gz: nz, kind: 'conduct' });
-          reactionsSet.add('electro_conduction');
-          lightningQueue.push(next);
-        }
-      }
-    }
-
-    // Simulate quench chain
-    const visQuench = new Set<number>(quenchQueue.map((c) => c.gz * this.width + c.gx));
-    head = 0;
-    while (head < quenchQueue.length && visQuench.size < 80) {
-      const curr = quenchQueue[head++];
       for (const [dx, dz] of NEIGHBORS_8) {
         const nx = curr.gx + dx;
         const nz = curr.gz + dz;
         if (!this.inBounds(nx, nz)) continue;
         const nIdx = nz * this.width + nx;
-        if (visQuench.has(nIdx)) continue;
+        if (visBolt.has(nIdx)) continue;
         const next = this.cells[nIdx];
-        if (next.isBlocked) continue;
-        if (next.surface === 'red_hot_metal' || next.surface === 'molten_lava') {
-          visQuench.add(nIdx);
-          previewMap.set(nIdx, { gx: nx, gz: nz, kind: 'quench' });
-          reactionsSet.add('quench_explosion');
-          quenchQueue.push(next);
-        }
+        if (!this.isCellConductor(next, constructs)) continue;
+        visBolt.add(nIdx);
+        previewMap.set(nIdx, { gx: nx, gz: nz, kind: 'conduct' });
+        reactionsSet.add('electro_conduction');
+        lightningQueue.push(next);
       }
     }
 

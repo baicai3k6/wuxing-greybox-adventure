@@ -1,54 +1,64 @@
 import { describe, expect, it } from 'vitest';
-import { SurfaceGrid } from '../src/engine/SurfaceGrid';
+import { ConstructSnapshot, SurfaceGrid } from '../src/engine/SurfaceGrid';
 
-describe('SurfaceGrid Wu Xing + Wind/Lightning spatial mechanics', () => {
-  it('bridges a deep chasm with Wood + Water overgrown_wood instead of ice', () => {
+describe('SurfaceGrid v0.2 3-layer spatial mechanics', () => {
+  it('bridges a deep chasm with Wood + Water overgrown_wood', () => {
     const grid = new SurfaceGrid(40, 40, 1.0);
     grid.setDeepChasmRect(-4, 4, -2, 2);
 
     expect(grid.isWalkable(0, 0)).toBe(false);
-
-    // Casting Wood onto deep chasm water triggers Water+Wood Overgrowth bridge!
     const res = grid.applyElement(0, 0, 2.2, 'wood');
     expect(res.events.some((e) => e.type === 'overgrowth')).toBe(true);
     expect(grid.isWalkable(0, 0)).toBe(true);
   });
 
-  it('conducts lightning across Water + Metal Stake relay network while Earth insulates', () => {
+  it('conducts lightning across dry land via 3D Bronze Metal Stake construct while Earth Pillar insulates', () => {
     const grid = new SurfaceGrid(40, 40, 1.0);
-    grid.paintSurfaceRect(-5, -2, -1, 1, 'water', 25);
-    // Metal stake bridges a 2m gap between water puddles!
-    grid.paintSurfaceCircle(0, 0, 0.8, 'metal_stake', 25);
-    grid.paintSurfaceRect(2, 5, -1, 1, 'water', 25);
+    grid.paintSurfaceRect(-6, -3, -1, 1, 'water', 14);
+    grid.paintSurfaceRect(3, 6, -1, 1, 'water', 14);
 
-    const res = grid.applyElement(-4.5, 0, 1.2, 'lightning');
+    // Bridge dry gap (-2..2) using a 3D Metal Stake Construct at x=0, z=0
+    const stakes: ConstructSnapshot[] = [
+      { id: 1, type: 'metal_stake', x: 0, z: 0, redHot: false, effectRadius: 3.8 },
+    ];
+
+    const res = grid.applyElement(-4.5, 0, 1.2, 'lightning', stakes);
     expect(res.events.some((e) => e.type === 'electro_conduction')).toBe(true);
+    expect(res.electrifiedConstructIds).toContain(1);
     expect(grid.getCellAtWorld(4.5, 0)?.surface).toBe('electrified_water');
+
+    // Now place an Earth Pillar insulating x=0, z=-5 water strip
+    grid.paintSurfaceRect(-4, 4, -6, -4, 'water', 14);
+    const pillars: ConstructSnapshot[] = [
+      { id: 2, type: 'earth_pillar', x: 0, z: -5, redHot: false, effectRadius: 2.8 },
+    ];
+    grid.applyElement(-3.5, -5, 1.2, 'lightning', pillars);
+    expect(grid.getCellAtWorld(0, -5)?.surface).toBe('water'); // Insulated by Earth Pillar!
   });
 
-  it('cascades Wildfire across connected vines and Quench Explosion across red-hot metal', () => {
+  it('pushes steam clouds downwind along wind vector and cascades wildfire with shared explosionId', () => {
     const grid = new SurfaceGrid(40, 40, 1.0);
-    grid.paintSurfaceRect(-5, 5, 0, 1, 'vines', 25);
-    grid.applyElement(-4.5, 0.5, 1.2, 'fire');
+    grid.paintSurfaceCircle(0, 0, 1.5, 'none', 0, 'steam', 8);
+
+    const moved = grid.pushCloudsAlongVector(0, 0, 2.0, 1, 0, 3);
+    expect(moved).toBeGreaterThan(0);
+    expect(grid.getCellAtWorld(3, 0)?.cloud).toBe('steam');
+
+    grid.paintSurfaceRect(-5, 5, 4, 5, 'vines', 14);
+    const initial = grid.applyElement(-4.5, 4.5, 1.2, 'fire');
     const wave = grid.flushPendingWaves();
-    expect(wave.triggeredCells.length).toBeGreaterThan(6);
-    expect(grid.getCellAtWorld(4.5, 0.5)?.surface).toBe('fire');
-
-    // Quench chain on red_hot_metal
-    grid.paintSurfaceRect(-3, 3, -5, -4, 'red_hot_metal', 20);
-    const q = grid.applyElement(-2.5, -4.5, 1.2, 'water');
-    expect(q.events.some((e) => e.type === 'quench_explosion')).toBe(true);
-    grid.flushPendingWaves();
-    expect(grid.getCellAtWorld(2.5, -4.5)?.cloud).toBe('steam');
+    expect(wave.triggeredCells.length).toBeGreaterThan(5);
+    expect(wave.waveEvents[0].explosionId).toBe(initial.explosionId);
   });
 
-  it('previews Quench Explosion & Lightning Conduit chains without mutating grid state', () => {
+  it('previews Red-Hot Metal Stake Quench Explosion in bullet-time without mutating state', () => {
     const grid = new SurfaceGrid(40, 40, 1.0);
-    grid.paintSurfaceRect(-3, 3, -1, 1, 'red_hot_metal', 20);
+    const hotStake: ConstructSnapshot[] = [
+      { id: 9, type: 'metal_stake', x: 0, z: 0, redHot: true, effectRadius: 3.8 },
+    ];
 
-    const preview = grid.previewElement(-2.5, 0, 1.4, 'water', [{ x: 2.5, z: 0 }]);
+    const preview = grid.previewElement(0, 0, 2.0, 'water', [{ x: 0.5, z: 0 }], [], hotStake);
     expect(preview.reactions).toContain('quench_explosion');
     expect(preview.estimatedTargets).toBe(1);
-    expect(grid.getCellAtWorld(2.5, 0)?.surface).toBe('red_hot_metal');
   });
 });

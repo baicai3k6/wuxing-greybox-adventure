@@ -1,13 +1,25 @@
-export type ElementType =
-  | 'wood'
-  | 'fire'
-  | 'water'
-  | 'earth'
-  | 'metal'
-  | 'wind'
-  | 'lightning';
-
+export type MaterialElement = 'wood' | 'fire' | 'water' | 'earth' | 'metal';
+export type ForceElement = 'wind' | 'lightning';
+export type ElementType = MaterialElement | ForceElement;
 export type ElementCategory = 'material' | 'force';
+
+export type BaZiStrength =
+  | 'extreme_strong' // 极强（从强/专旺）
+  | 'strong'         // 身强
+  | 'balanced'       // 中和
+  | 'weak'           // 身弱
+  | 'extreme_weak';  // 极弱（从弱）
+
+export type SkillCategory = 'damage' | 'field' | 'buff' | 'debuff';
+
+export type OffhandArtifactId =
+  | 'wind_fan'      // 羽扇 · 借风势
+  | 'thunder_wood'  // 雷击木 · 借雷势
+  | 'water_jade'    // 引水玉 · 借水
+  | 'fire_talisman' // 火折符 · 借火
+  | 'bronze_spike'  // 青铜钉 · 借金
+  | 'earth_seal'    // 镇岳印 · 借土
+  | 'vine_charm';   // 青藤符 · 借木
 
 export type SurfaceType =
   | 'none'
@@ -15,15 +27,14 @@ export type SurfaceType =
   | 'vines'
   | 'overgrown_wood'
   | 'fire'
-  | 'earth_pillar'
   | 'mud'
   | 'kiln_stone'
   | 'molten_lava'
-  | 'metal_stake'
-  | 'red_hot_metal'
   | 'electrified_water';
 
-export type CloudType = 'none' | 'steam' | 'electrified_steam' | 'miasma';
+export type CloudType = 'none' | 'steam' | 'electrified_steam' | 'miasma' | 'heatwave';
+
+export type ConstructType = 'metal_stake' | 'earth_pillar' | 'hearth_lantern' | 'spirit_spring';
 
 export type StatusType =
   | 'wet'
@@ -32,27 +43,70 @@ export type StatusType =
   | 'mudded'
   | 'petrified'
   | 'stunned'
-  | 'scorched';
+  | 'scorched'
+  | 'conductive';
 
 export type ReactionType =
-  | 'wildfire'          // 木 + 火：野火燎原
-  | 'overgrowth'        // 木 + 水：水生木（疯长藤桥/生机领域）
-  | 'timber_shatter'    // 木 + 金：金克木（断木飞刺暴击）
-  | 'quench_explosion'  // 赤金/熔岩 + 水：骤冷淬火爆破！
-  | 'superheat_metal'   // 金 + 火：火克金（赤热灼金）
-  | 'molten_smelt'      // 土 + 火：火生土（熔岩地裂）
-  | 'quagmire'          // 土 + 水：土克水（泥沼陷足）
-  | 'kiln_petrify'      // 泥沼 + 火：窑火烧结石化！
-  | 'bellows_flare'     // 火/赤金/熔岩 + 风：鼓风炉爆！
-  | 'electro_conduction'// 金/水/蒸汽 + 雷：立体金水雷网！
-  | 'sky_ignition'      // 木 + 雷：天雷引火
-  | 'steam_veil'        // 火 + 水：蒸汽升腾
-  | 'miasma_clear'      // 毒瘴 + 风：清风散瘴
-  | 'earth_plug';       // 毒瘴泉眼 + 土：筑土封瘴
+  | 'wildfire'
+  | 'overgrowth'
+  | 'timber_shatter'
+  | 'quench_explosion'
+  | 'superheat_metal'
+  | 'molten_smelt'
+  | 'quagmire'
+  | 'kiln_petrify'
+  | 'bellows_flare'
+  | 'electro_conduction'
+  | 'sky_ignition'
+  | 'steam_veil'
+  | 'miasma_clear'
+  | 'earth_plug'
+  | 'wall_slam';
 
 export type SquadCommand = 'combo' | 'focus' | 'follow';
 
 export type ZoneId = 'camp' | 'chasm' | 'miasma_yard' | 'crucible';
+
+export interface SkillSpec {
+  slot: 1 | 2 | 3 | 4;
+  category: SkillCategory;
+  baseNameZh: string;
+  evolvedNameZh: string;
+  cooldown: number;
+  range: number;
+  radius: number;
+  baseDamage: number;
+  toughnessDamage: number;
+  projectileSpeed: number;
+  description: string;
+  evolvedDesc: string;
+}
+
+export interface OffhandArtifactSpec {
+  id: OffhandArtifactId;
+  nameZh: string;
+  element: ElementType;
+  skillNameZh: string;
+  cooldown: number;
+  radius: number;
+  range: number;
+  damage: number;
+  toughnessDamage: number;
+  description: string;
+}
+
+export interface BaZiTierSpec {
+  id: BaZiStrength;
+  nameZh: string;
+  shortTag: string;
+  damageMult: number;
+  fieldScale: number;
+  buffMult: number;
+  debuffMult: number;
+  artifactEfficiency: number;
+  overheatRisk: number;
+  epiphanyWeights: Record<SkillCategory, number>;
+}
 
 export interface AbilityDefinition {
   id: ElementType;
@@ -63,7 +117,7 @@ export interface AbilityDefinition {
   cooldown: number;
   radius: number;
   range: number;
-  projectileSpeed: number; // 0 = instant targeted cast
+  projectileSpeed: number;
   baseDamage: number;
   color: number;
   cssColor: string;
@@ -74,21 +128,23 @@ export interface AbilityDefinition {
 export interface SurfaceCell {
   gx: number;
   gz: number;
-  isDeepChasm: boolean; // Impassable ravine/river unless bridged by overgrown_wood or kiln_stone
+  isDeepChasm: boolean;
   isBlocked: boolean;
   surface: SurfaceType;
-  surfaceTimer: number; // <= 0 means permanent
+  surfaceTimer: number;
   cloud: CloudType;
   cloudTimer: number;
 }
 
 export interface ReactionEvent {
+  explosionId: number;
   type: ReactionType;
   gx: number;
   gz: number;
   worldX: number;
   worldZ: number;
   damage: number;
+  toughnessDamage: number;
   radius: number;
   chainCount: number;
   labelZh: string;
@@ -114,12 +170,12 @@ export interface StatusEffect {
 }
 
 export interface SurvivalState {
-  bodyTempC: number; // Ideal 36.8°C. <34.5 hypothermia, >39.5 heatstroke
+  bodyTempC: number;
   ambientTempC: number;
-  hunger: number; // 0..100
+  hunger: number;
   rawFruits: number;
   roastedFruits: number;
-  timeOfDay: number; // 0..24 hours (starts 14:30 afternoon so evening chill arrives naturally!)
+  timeOfDay: number;
   nearCampfire: boolean;
 }
 
@@ -130,6 +186,17 @@ export interface ObjectiveItem {
   active: boolean;
 }
 
+export interface ComboAssistPrompt {
+  companionId: string;
+  companionName: string;
+  accentCss: string;
+  element: ElementType;
+  finisherNameZh: string;
+  targetX: number;
+  targetZ: number;
+  reasonZh: string;
+}
+
 export interface GameStats {
   reactionsTriggered: number;
   quenchExplosions: number;
@@ -137,6 +204,11 @@ export interface GameStats {
   electroChains: number;
   kilnPetrifies: number;
   bellowsFlares: number;
+  wallSlams: number;
+  perfectDodges: number;
+  guardBreaks: number;
+  epiphaniesUnlocked: number;
+  comboFinishersUsed: number;
   enemiesDefeated: number;
   companionsRecruited: number;
   fruitsRoasted: number;

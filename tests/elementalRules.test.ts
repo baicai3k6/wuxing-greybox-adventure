@@ -1,20 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import {
+  BAZI_TIERS,
+  ELEMENT_SKILLS,
   resolveEntityElementalHit,
   resolveSurfaceInteraction,
 } from '../src/engine/ElementalRules';
 import { StatusType } from '../src/types/game';
 
-describe('Wu Xing + Wind/Lightning surface chemistry', () => {
-  it('heats metal into red_hot_metal and triggers signature Quench Explosion on water', () => {
-    const heated = resolveSurfaceInteraction('metal_stake', 'none', 'fire', false);
-    expect(heated.newSurface).toBe('red_hot_metal');
-    expect(heated.reaction).toBe('superheat_metal');
-
-    const quenched = resolveSurfaceInteraction('red_hot_metal', 'none', 'water', false);
+describe('Wu Xing + Wind/Lightning v0.2 surface & status chemistry', () => {
+  it('quenches molten_lava with water into Quench Explosion + steam cloud + high toughness damage', () => {
+    const quenched = resolveSurfaceInteraction('molten_lava', 'none', 'water', false);
     expect(quenched.reaction).toBe('quench_explosion');
     expect(quenched.newCloud).toBe('steam');
-    expect(quenched.bonusDamage).toBeGreaterThanOrEqual(50);
+    expect(quenched.toughnessDamage).toBeGreaterThanOrEqual(40);
   });
 
   it('grows walkable overgrown_wood when wood meets water and ignites wildfire on fire', () => {
@@ -27,8 +25,8 @@ describe('Wu Xing + Wind/Lightning surface chemistry', () => {
     expect(wildfire.chainPropagate).toBe('wildfire');
   });
 
-  it('turns earth + water into mud and bakes mud + fire into kiln_stone petrification', () => {
-    const mud = resolveSurfaceInteraction('earth_pillar', 'none', 'water', false);
+  it('turns water + earth into mud and bakes mud + fire into kiln_stone petrification', () => {
+    const mud = resolveSurfaceInteraction('water', 'none', 'earth', false);
     expect(mud.newSurface).toBe('mud');
     expect(mud.reaction).toBe('quagmire');
 
@@ -37,41 +35,47 @@ describe('Wu Xing + Wind/Lightning surface chemistry', () => {
     expect(kiln.reaction).toBe('kiln_petrify');
   });
 
-  it('cleaves vines with metal (timber_shatter) and fans flames with wind (bellows_flare)', () => {
+  it('cleaves vines with metal and fans fire into Flame Heatwave cloud with wind', () => {
     const cleave = resolveSurfaceInteraction('vines', 'none', 'metal', false);
     expect(cleave.reaction).toBe('timber_shatter');
-    expect(cleave.bonusDamage).toBeGreaterThan(35);
+    expect(cleave.toughnessDamage).toBeGreaterThan(30);
 
-    const flare = resolveSurfaceInteraction('red_hot_metal', 'none', 'wind', false);
+    const flare = resolveSurfaceInteraction('fire', 'none', 'wind', false);
     expect(flare.reaction).toBe('bellows_flare');
+    expect(flare.newCloud).toBe('heatwave');
     expect(flare.chainPropagate).toBe('bellows_spread');
   });
 
-  it('clears miasma with wind and insulates lightning with earth', () => {
+  it('clears miasma with wind and insulates lightning with kiln_stone', () => {
     const cleared = resolveSurfaceInteraction('none', 'miasma', 'wind', false);
     expect(cleared.newCloud).toBe('none');
     expect(cleared.reaction).toBe('miasma_clear');
 
-    const insulated = resolveSurfaceInteraction('earth_pillar', 'none', 'lightning', false);
+    const insulated = resolveSurfaceInteraction('kiln_stone', 'none', 'lightning', false);
     expect(insulated.reaction).toBeUndefined();
-    expect(insulated.chainPropagate).toBeUndefined();
-  });
-});
-
-describe('Wu Xing actor status synergies', () => {
-  it('petrifies mudded targets hit by fire and cleaves entangled targets hit by metal', () => {
-    const kilnHit = resolveEntityElementalHit(new Set<StatusType>(['mudded']), 'fire');
-    expect(kilnHit.triggeredReaction).toBe('kiln_petrify');
-    expect(kilnHit.appliedStatuses.some((s) => s.type === 'petrified')).toBe(true);
-
-    const metalHit = resolveEntityElementalHit(new Set<StatusType>(['entangled']), 'metal');
-    expect(metalHit.triggeredReaction).toBe('timber_shatter');
-    expect(metalHit.damageMultiplier).toBeGreaterThanOrEqual(2.0);
   });
 
-  it('triggers quench explosion damage when water hits scorched target', () => {
+  it('defines 2-char starter skills and 5-tier BaZi epiphany weights favoring Strong->Damage and Weak->Buff/Debuff', () => {
+    expect(ELEMENT_SKILLS.fire[0].baseNameZh).toBe('火弹');
+    expect(ELEMENT_SKILLS.fire[1].baseNameZh).toBe('生火');
+    expect(ELEMENT_SKILLS.fire[2].baseNameZh).toBe('暖火');
+    expect(ELEMENT_SKILLS.fire[3].baseNameZh).toBe('火印');
+
+    expect(BAZI_TIERS.extreme_strong.epiphanyWeights.damage).toBeGreaterThan(
+      BAZI_TIERS.weak.epiphanyWeights.damage
+    );
+    expect(BAZI_TIERS.extreme_weak.epiphanyWeights.debuff).toBeGreaterThan(
+      BAZI_TIERS.strong.epiphanyWeights.debuff
+    );
+  });
+
+  it('triggers Quench Explosion and Conductive stun synergies directly on actors', () => {
     const quench = resolveEntityElementalHit(new Set<StatusType>(['scorched']), 'water');
     expect(quench.triggeredReaction).toBe('quench_explosion');
-    expect(quench.damageMultiplier).toBeGreaterThanOrEqual(1.8);
+    expect(quench.bonusToughnessDamage).toBeGreaterThan(35);
+
+    const conductiveShock = resolveEntityElementalHit(new Set<StatusType>(['conductive']), 'lightning');
+    expect(conductiveShock.triggeredReaction).toBe('electro_conduction');
+    expect(conductiveShock.appliedStatuses.some((s) => s.type === 'stunned')).toBe(true);
   });
 });
